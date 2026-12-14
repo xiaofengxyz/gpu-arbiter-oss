@@ -1,0 +1,22 @@
+{
+  "nodes": [
+    {
+      "name": "pc1",
+      "url": "http://127.0.0.1:38452",
+      "tags": ["default", "h3", "rtx5060"],
+      "priority": 0
+    },
+    {
+      "name": "pc2",
+      "url": "http://127.0.0.1:38453",
+      "tags": ["default"],
+      "priority": 0
+    },
+    {
+      "name": "pc3",
+      "url": "http://127.0.0.1:38454",
+      "tags": ["default"],
+      "priority": 0
+    }
+  ]
+}

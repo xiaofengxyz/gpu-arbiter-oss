@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpu-arbiter"
+version = "1.0.0"
+description = "VRAM mutual-exclusion arbiter and multi-node gateway for running local LLMs (llama.cpp) and ComfyUI on a single consumer GPU without OOM."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+  {name = "xiaofengxyz"}
+]
+keywords = [
+  "gpu",
+  "vram",
+  "comfyui",
+  "llama-cpp",
+  "llm",
+  "scheduler",
+  "arbiter",
+  "local-ai",
+  "multi-node",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: System :: Distributed Computing",
+]
+dependencies = [
+  "aiohttp>=3.12,<4",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6",
+]
+
+[project.urls]
+Homepage = "https://github.com/xiaofengxyz/gpu-arbiter-oss"
+Repository = "https://github.com/xiaofengxyz/gpu-arbiter-oss"
+Issues = "https://github.com/xiaofengxyz/gpu-arbiter-oss/issues"
+
+[tool.setuptools]
+py-modules = ["arbiter", "gateway", "proxy_io"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

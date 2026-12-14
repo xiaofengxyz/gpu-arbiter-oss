@@ -1,0 +1,19 @@
+[Unit]
+Description=ComfyUI Multi-Node Auto-Dispatcher Pool (comfy.example.com)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/comfy-pool
+Environment=PYTHONUNBUFFERED=1
+Environment=POOL_HOST=127.0.0.1
+Environment=POOL_PORT=38460
+Environment=NODES_FILE=/opt/comfy-pool/nodes.json
+Environment=PROBE_INTERVAL=5.0
+EnvironmentFile=/opt/comfy-pool/pool.env
+ExecStart=/opt/comfy-pool/.venv/bin/python /opt/comfy-pool/comfy_pool.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=llama.cpp Router
+After=network.target
+
+[Service]
+WorkingDirectory=%h/workplace/gpu-arbiter
+ExecStart=%h/workplace/llama.cpp/build/bin/llama-server --models-preset %h/workplace/gpu-arbiter/models.ini --models-max 1 --host 127.0.0.1 --port 18082
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

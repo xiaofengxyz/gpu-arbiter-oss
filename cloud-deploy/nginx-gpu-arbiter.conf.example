@@ -1,0 +1,464 @@
+# Pure-Nginx HTTPS Reverse Proxy for *.example.com on Alibaba Cloud (203.0.113.10)
+# ZERO Python needed on the cloud server!
+#
+# Public firewall:
+#   - Domain HTTPS (after ICP filing): TCP 38443
+#   - IP + Port HTTPS (usable before ICP filing): TCP 38431-38434 (plus TCP 80 for IP cert HTTP-01 renewal)
+# Do NOT expose internal FRP ports (38451, 38452, 38453, 38454...) to the public internet!
+#
+# Subdomains (HTTPS :38443, kept intact for use after ICP filing):
+#   https://llm.example.com:38443/v1    -> pc1 LLM (38451, auth handled by pc1 gateway.py:8082)
+#   https://comfy1.example.com:38443    -> pc1 ComfyUI (38452, auth handled right here by Nginx!)
+#   https://comfy2.example.com:38443    -> pc2 ComfyUI (38453, auth handled right here by Nginx!)
+#   https://comfy3.example.com:38443    -> pc3 ComfyUI (38454, auth handled right here by Nginx!)
+#
+# IP + Port Direct Entrypoints (HTTPS with Let's Encrypt IP cert, no domain SNI, same API-Key auth):
+#   https://203.0.113.10:38431/v1     -> pc1 LLM (38451, auth handled by pc1 gateway.py:8082)
+#   https://203.0.113.10:38432        -> pc1 ComfyUI (38452, auth handled right here by Nginx!)
+#   https://203.0.113.10:38433        -> pc2 ComfyUI (38453, auth handled right here by Nginx!)
+#   https://203.0.113.10:38434        -> pc3 ComfyUI (38454, auth handled right here by Nginx!)
+
+map_hash_bucket_size 128;
+include /etc/nginx/comfy-auth.conf;
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# ==============================================================================
+# 1. LLM API: https://llm.example.com:38443/v1  (Auth: LLM_API_KEY on pc1)
+# ==============================================================================
+server {
+    listen 38443 ssl http2;
+    server_name llm.example.com;
+
+    ssl_certificate     /etc/nginx/ssl/example.com/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    client_max_body_size 256m;
+    server_tokens off;
+
+    location / {
+        proxy_pass http://127.0.0.1:38451;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # SSE streaming without buffering
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+
+        proxy_connect_timeout 30s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+    }
+}
+
+# ==============================================================================
+# 2. ComfyUI PC1 (Ubuntu RTX 5060): https://comfy1.example.com:38443  (FRP remotePort = 38452)
+#    Nginx enforces COMFY_API_KEY + API path allowlist directly (same as comfy2 / comfy3)
+# ==============================================================================
+server {
+    listen 38443 ssl http2;
+    server_name comfy1.example.com;
+
+    ssl_certificate     /etc/nginx/ssl/example.com/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    client_max_body_size 256m;
+    server_tokens off;
+
+    location ~ ^/(api/)?(system_stats|object_info(/.*)?|queue|history(/.*)?|view|(vhs/)?viewvideo|embeddings|models(/.*)?|prompt|interrupt|free|upload/(image|mask)|ws)$ {
+        if ($request_method = OPTIONS) {
+            add_header Access-Control-Allow-Origin "*" always;
+            add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type, X-API-Key" always;
+            return 204;
+        }
+        if ($comfy_auth_ok = 0) {
+            return 401 '{"error":{"message":"Invalid or missing API key (comfy1)","type":"auth_error"}}';
+        }
+
+        proxy_pass http://127.0.0.1:38452;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization "";
+        proxy_set_header X-API-Key "";
+
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+
+        proxy_connect_timeout 30s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+    }
+
+    location / {
+        default_type application/json;
+        return 403 '{"error":{"message":"Forbidden"}}';
+    }
+}
+
+# ==============================================================================
+# 3. ComfyUI PC2: https://comfy2.example.com:38443  (FRP remotePort = 38453)
+#    Nginx enforces COMFY_API_KEY + API path allowlist directly (PC2 runs bare frpc)
+# ==============================================================================
+server {
+    listen 38443 ssl http2;
+    server_name comfy2.example.com;
+
+    ssl_certificate     /etc/nginx/ssl/example.com/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    client_max_body_size 256m;
+    server_tokens off;
+
+    location ~ ^/(api/)?(system_stats|object_info(/.*)?|queue|history(/.*)?|view|(vhs/)?viewvideo|embeddings|models(/.*)?|prompt|interrupt|free|upload/(image|mask)|ws)$ {
+        if ($request_method = OPTIONS) {
+            add_header Access-Control-Allow-Origin "*" always;
+            add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type, X-API-Key" always;
+            return 204;
+        }
+        if ($comfy_auth_ok = 0) {
+            return 401 '{"error":{"message":"Invalid or missing API key (comfy2)","type":"auth_error"}}';
+        }
+
+        proxy_pass http://127.0.0.1:38453;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization "";
+        proxy_set_header X-API-Key "";
+
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+
+        proxy_connect_timeout 30s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+    }
+
+    location / {
+        default_type application/json;
+        return 403 '{"error":{"message":"Forbidden"}}';
+    }
+}
+
+# ==============================================================================
+# 4. ComfyUI PC3: https://comfy3.example.com:38443  (FRP remotePort = 38454)
+#    Copy this server block to add comfy4 (38455), comfy5 (38456), etc.
+# ==============================================================================
+server {
+    listen 38443 ssl http2;
+    server_name comfy3.example.com;
+
+    ssl_certificate     /etc/nginx/ssl/example.com/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    client_max_body_size 256m;
+    server_tokens off;
+
+    location ~ ^/(api/)?(system_stats|object_info(/.*)?|queue|history(/.*)?|view|(vhs/)?viewvideo|embeddings|models(/.*)?|prompt|interrupt|free|upload/(image|mask)|ws)$ {
+        if ($request_method = OPTIONS) {
+            add_header Access-Control-Allow-Origin "*" always;
+            add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type, X-API-Key" always;
+            return 204;
+        }
+        if ($comfy_auth_ok = 0) {
+            return 401 '{"error":{"message":"Invalid or missing API key (comfy3)","type":"auth_error"}}';
+        }
+
+        proxy_pass http://127.0.0.1:38454;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization "";
+        proxy_set_header X-API-Key "";
+
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+
+        proxy_connect_timeout 30s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+    }
+
+    location / {
+        default_type application/json;
+        return 403 '{"error":{"message":"Forbidden"}}';
+    }
+}
+
+# ==============================================================================
+# 5. [可选，暂不启用] ComfyUI 云端统一多机自动调度池: https://comfy.example.com:38443
+#    若后续需要给不支持多节点调度的外部脚本/Agent 提供单一自动分发入口：
+#    1) 按 DEPLOY_CLOUD.md 附录启动 comfy-pool.service (127.0.0.1:38460)
+#    2) 取消下方 server 块注释并执行 nginx -t && systemctl reload nginx
+# ==============================================================================
+# server {
+#     listen 38443 ssl http2;
+#     server_name comfy.example.com;
+#
+#     ssl_certificate     /etc/nginx/ssl/example.com/fullchain.pem;
+#     ssl_certificate_key /etc/nginx/ssl/example.com/privkey.pem;
+#     ssl_protocols       TLSv1.2 TLSv1.3;
+#     ssl_ciphers         HIGH:!aNULL:!MD5;
+#     ssl_session_cache   shared:SSL:10m;
+#     ssl_session_timeout 10m;
+#
+#     client_max_body_size 256m;
+#     server_tokens off;
+#
+#     location / {
+#         proxy_pass http://127.0.0.1:38460;
+#         proxy_http_version 1.1;
+#         proxy_set_header Upgrade $http_upgrade;
+#         proxy_set_header Connection $connection_upgrade;
+#         proxy_set_header Host $host;
+#         proxy_set_header X-Real-IP $remote_addr;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Forwarded-Proto $scheme;
+#
+#         proxy_buffering off;
+#         proxy_request_buffering off;
+#         proxy_cache off;
+#
+#         proxy_connect_timeout 30s;
+#         proxy_send_timeout    600s;
+#         proxy_read_timeout    600s;
+#     }
+# }
+
+# ==============================================================================
+# 6. IP + Port Direct HTTPS Entrypoints (Pre-ICP Transition, No Domain SNI)
+#    Requires Let's Encrypt shortlived IP cert at /etc/nginx/ssl/ip-203.0.113.10/
+#    Public firewall: allow TCP 38431-38434 & TCP 80 (keep 38451-38454 blocked!)
+#    Domain HTTPS blocks above (:38443) remain intact for use after ICP filing.
+# ==============================================================================
+
+# 6.1 LLM API: https://203.0.113.10:38431/v1  (Auth: LLM_API_KEY on pc1 :8082)
+server {
+    listen 38431 ssl http2;
+    server_name _;
+
+    ssl_certificate     /etc/nginx/ssl/ip-203.0.113.10/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/ip-203.0.113.10/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    client_max_body_size 256m;
+    server_tokens off;
+
+    location / {
+        proxy_pass http://127.0.0.1:38451;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+
+        proxy_connect_timeout 30s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+    }
+}
+
+# 6.2 ComfyUI PC1: https://203.0.113.10:38432  (Auth: COMFY_API_KEY in Nginx)
+server {
+    listen 38432 ssl http2;
+    server_name _;
+
+    ssl_certificate     /etc/nginx/ssl/ip-203.0.113.10/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/ip-203.0.113.10/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    client_max_body_size 256m;
+    server_tokens off;
+
+    location ~ ^/(api/)?(system_stats|object_info(/.*)?|queue|history(/.*)?|view|(vhs/)?viewvideo|embeddings|models(/.*)?|prompt|interrupt|free|upload/(image|mask)|ws)$ {
+        if ($request_method = OPTIONS) {
+            add_header Access-Control-Allow-Origin "*" always;
+            add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type, X-API-Key" always;
+            return 204;
+        }
+        if ($comfy_auth_ok = 0) {
+            return 401 '{"error":{"message":"Invalid or missing API key (comfy1)","type":"auth_error"}}';
+        }
+
+        proxy_pass http://127.0.0.1:38452;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization "";
+        proxy_set_header X-API-Key "";
+
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+
+        proxy_connect_timeout 30s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+    }
+
+    location / {
+        default_type application/json;
+        return 403 '{"error":{"message":"Forbidden"}}';
+    }
+}
+
+# 6.3 ComfyUI PC2: https://203.0.113.10:38433  (Auth: COMFY_API_KEY in Nginx)
+server {
+    listen 38433 ssl http2;
+    server_name _;
+
+    ssl_certificate     /etc/nginx/ssl/ip-203.0.113.10/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/ip-203.0.113.10/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    client_max_body_size 256m;
+    server_tokens off;
+
+    location ~ ^/(api/)?(system_stats|object_info(/.*)?|queue|history(/.*)?|view|(vhs/)?viewvideo|embeddings|models(/.*)?|prompt|interrupt|free|upload/(image|mask)|ws)$ {
+        if ($request_method = OPTIONS) {
+            add_header Access-Control-Allow-Origin "*" always;
+            add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type, X-API-Key" always;
+            return 204;
+        }
+        if ($comfy_auth_ok = 0) {
+            return 401 '{"error":{"message":"Invalid or missing API key (comfy2)","type":"auth_error"}}';
+        }
+
+        proxy_pass http://127.0.0.1:38453;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization "";
+        proxy_set_header X-API-Key "";
+
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+
+        proxy_connect_timeout 30s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+    }
+
+    location / {
+        default_type application/json;
+        return 403 '{"error":{"message":"Forbidden"}}';
+    }
+}
+
+# 6.4 ComfyUI PC3: https://203.0.113.10:38434  (Auth: COMFY_API_KEY in Nginx)
+server {
+    listen 38434 ssl http2;
+    server_name _;
+
+    ssl_certificate     /etc/nginx/ssl/ip-203.0.113.10/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/ip-203.0.113.10/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    client_max_body_size 256m;
+    server_tokens off;
+
+    location ~ ^/(api/)?(system_stats|object_info(/.*)?|queue|history(/.*)?|view|(vhs/)?viewvideo|embeddings|models(/.*)?|prompt|interrupt|free|upload/(image|mask)|ws)$ {
+        if ($request_method = OPTIONS) {
+            add_header Access-Control-Allow-Origin "*" always;
+            add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type, X-API-Key" always;
+            return 204;
+        }
+        if ($comfy_auth_ok = 0) {
+            return 401 '{"error":{"message":"Invalid or missing API key (comfy3)","type":"auth_error"}}';
+        }
+
+        proxy_pass http://127.0.0.1:38454;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization "";
+        proxy_set_header X-API-Key "";
+
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+
+        proxy_connect_timeout 30s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+    }
+
+    location / {
+        default_type application/json;
+        return 403 '{"error":{"message":"Forbidden"}}';
+    }
+}

@@ -1,0 +1,17 @@
+[Unit]
+Description=LLM and ComfyUI API gateways
+After=network.target gpu-arbiter.service comfyui.service
+
+[Service]
+WorkingDirectory=%h/workplace/gpu-arbiter
+Environment=GATEWAY_HOST=127.0.0.1
+Environment=LLM_PORT=8082
+Environment=COMFY_PORT=8083
+EnvironmentFile=%h/workplace/gpu-arbiter/api-keys.env
+ExecStart=%h/workplace/Comfyui/.venv/bin/python -u gateway.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

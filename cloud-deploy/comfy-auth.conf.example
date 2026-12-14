@@ -1,0 +1,23 @@
+# /etc/nginx/comfy-auth.conf  (chmod 600, root:root)
+# Replace REPLACE_WITH_COMFY_API_KEY with COMFY_API_KEY from your local api-keys.env.
+# Protects comfy1 / comfy2 / comfy3 / comfyN (unified cloud Nginx auth for all ComfyUI workers).
+
+map $http_authorization $comfy_auth_bearer {
+    default 0;
+    "Bearer REPLACE_WITH_COMFY_API_KEY" 1;
+}
+
+map $http_x_api_key $comfy_auth_xkey {
+    default 0;
+    "REPLACE_WITH_COMFY_API_KEY" 1;
+}
+
+map $arg_api_key $comfy_auth_qs {
+    default 0;
+    "REPLACE_WITH_COMFY_API_KEY" 1;
+}
+
+map "$comfy_auth_bearer$comfy_auth_xkey$comfy_auth_qs" $comfy_auth_ok {
+    "000" 0;
+    default 1;
+}

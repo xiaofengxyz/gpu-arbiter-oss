@@ -1,0 +1,15 @@
+[Unit]
+Description=ComfyUI with local GPU arbiter hook
+After=network.target
+
+[Service]
+WorkingDirectory=%h/workplace/Comfyui
+Environment=GPU_ARBITER_URL=http://127.0.0.1:8081
+ExecStart=%h/workplace/Comfyui/start.sh
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

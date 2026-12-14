@@ -1,0 +1,20 @@
+# Credentials & secrets
+*.env
+!.env.example
+api-keys.env
+accounts
+frp/
+frpc-*.toml
+!cloud-deploy/frpc-worker-template.toml
+
+# Runtime & Python artifacts
+runtime/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/

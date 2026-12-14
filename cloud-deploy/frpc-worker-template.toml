@@ -1,0 +1,20 @@
+# Template for adding PC2 / PC3 / PC4 ComfyUI worker nodes to the pool.
+# Copy serverAddr / serverPort / auth.token from your existing FRP config.
+# Give each PC a unique proxy name and remotePort:
+#   pc1 = 38452 (already configured on this RTX 5060 desktop)
+#   pc2 = 38453
+#   pc3 = 38454
+#   pc4 = 38455 ...
+
+serverAddr = "203.0.113.10"
+serverPort = 7999
+
+auth.method = "token"
+auth.token = "REPLACE_WITH_YOUR_FRP_TOKEN"
+
+[[proxies]]
+name = "ai-comfy-pc2"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8188
+remotePort = 38453

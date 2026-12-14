@@ -1,0 +1,18 @@
+[Unit]
+Description=GPU Arbiter and llama.cpp proxy
+After=network.target llama-router.service comfyui.service
+
+[Service]
+WorkingDirectory=%h/workplace/gpu-arbiter
+Environment=LLAMA_UPSTREAM=http://127.0.0.1:18082
+Environment=COMFY_UPSTREAM=http://127.0.0.1:8188
+Environment=ARBITER_HOST=127.0.0.1
+Environment=ARBITER_PORT=8081
+Environment=LLM_GRACE_SECONDS=30
+Environment=LLM_MAX_REQUESTS=16
+ExecStart=%h/workplace/Comfyui/.venv/bin/python -u arbiter.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
