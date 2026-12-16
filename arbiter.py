@@ -41,6 +41,7 @@ log = logging.getLogger("gpu-arbiter")
 
 LLAMA_UPSTREAM = os.environ.get("LLAMA_UPSTREAM", "http://127.0.0.1:18082").rstrip("/")
 COMFY_UPSTREAM = os.environ.get("COMFY_UPSTREAM", "http://127.0.0.1:8188").rstrip("/")
+TELA_UPSTREAM = os.environ.get("TELA_UPSTREAM", "http://127.0.0.1:8080").rstrip("/")
 ARBITER_HOST = os.environ.get("ARBITER_HOST", "127.0.0.1")
 ARBITER_PORT = int(os.environ.get("ARBITER_PORT", "8081"))
 LLM_GRACE_SECONDS = float(os.environ.get("LLM_GRACE_SECONDS", "30"))
@@ -196,6 +197,27 @@ class GPUArbiter:
             if resp.status != 200 or await resp.json() != {"unloaded": lease}:
                 raise ValueError(f"Hook did not confirm unload (HTTP {resp.status})")
 
+    async def _free_tela_best_effort(self):
+        """在切换至 LLM 前尽最大努力通知可选的 tela-serve 停放显存。
+
+        若未配置 TELA_UPSTREAM 或本机未运行 tela-serve，则静默忽略，
+        不阻塞正常的 LLM 调度流程。
+        """
+        if not TELA_UPSTREAM:
+            return
+        try:
+            async with self.session.post(
+                f"{TELA_UPSTREAM}/free",
+                timeout=aiohttp.ClientTimeout(total=5),
+            ) as resp:
+                if resp.status == 200:
+                    log.info("Released tela VRAM via %s/free", TELA_UPSTREAM)
+                else:
+                    log.warning("tela /free returned HTTP %d", resp.status)
+        except Exception:
+            # tela-serve 为可选推理引擎，未运行时忽略连接异常。
+            pass
+
     # ---------------- LLM side ----------------
 
     async def _hook_state(self):
@@ -261,6 +283,8 @@ class GPUArbiter:
                 if self.comfy_has_models:
                     await self._handover(self._free_comfy_fallback)
                     self._clear_comfy()
+                if self.owner != "llm":
+                    await self._handover(self._free_tela_best_effort)
                 self.owner = "llm"
                 self.llm_active += 1
                 log.info("GPU granted to LLM (llm_active=%d)", self.llm_active)

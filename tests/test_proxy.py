@@ -38,6 +38,7 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
         backend = await self.enterAsyncContext(TestServer(app))
         url = str(backend.make_url('/')).rstrip('/')
         self.enterContext(patch.object(arbiter, 'LLAMA_UPSTREAM', url))
+        self.enterContext(patch.object(arbiter, 'TELA_UPSTREAM', ''))
         self.enterContext(patch.object(gateway, 'COMFY_UPSTREAM', url))
         self.enterContext(patch.object(arbiter, 'LLM_MAX_REQUESTS', 1))
         app = await arbiter.create_app()

@@ -16,6 +16,8 @@ NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
 log = logging.getLogger("gpu_arbiter_hook")
 ARBITER_URL = os.environ.get("GPU_ARBITER_URL", "http://127.0.0.1:8081").rstrip("/")
+TELA_URL = os.environ.get("TELA_UPSTREAM", "http://127.0.0.1:8080").rstrip("/")
+TELA_RENDER_NODES = frozenset({"TelaVideoRender", "TelaImageRender"})
 INSTANCE = time.monotonic_ns()
 _worker = None
 _warm = None
@@ -34,6 +36,34 @@ def _unload():
         torch.cuda.ipc_collect()
     if any(model.current_loaded_device().type != 'cpu' for model in mm.loaded_models()):
         raise RuntimeError("ComfyUI GPU models remain loaded")
+
+
+def _uses_tela(prompt):
+    """判断当前 ComfyUI 工作流是否包含委托给 tela-serve 的渲染节点。"""
+    if not isinstance(prompt, dict):
+        return False
+    return any(
+        isinstance(node, dict) and node.get("class_type") in TELA_RENDER_NODES
+        for node in prompt.values()
+    )
+
+
+async def _free_tela(session):
+    """在执行原生 ComfyUI 工作流前通知 tela-serve 停放显存（可选、最佳努力）。"""
+    if not TELA_URL:
+        return
+    try:
+        async with session.post(
+            f"{TELA_URL}/free",
+            timeout=aiohttp.ClientTimeout(total=5, connect=2),
+        ) as resp:
+            if resp.status == 200:
+                log.info("Released tela VRAM via %s/free before native ComfyUI run", TELA_URL)
+            else:
+                log.warning("tela /free returned HTTP %d", resp.status)
+    except Exception:
+        # tela-serve 为可选推理引擎，未运行时忽略连接异常。
+        pass
 
 
 async def _free_warm(lease):
@@ -152,6 +182,12 @@ async def execute(self, prompt, prompt_id, extra_data=None, execute_outputs=None
             return run
 
         _warm = None
+        if _uses_tela(prompt):
+            # 将任务交给 tela-serve 前先卸载 ComfyUI 残余热模型，确保显存预算充足。
+            _unload()
+        else:
+            # 执行原生 ComfyUI 模型加载前，先通知 tela-serve 停放显存。
+            await _free_tela(session)
         try:
             return await _original(self, prompt, prompt_id, extra_data,
                                    [] if execute_outputs is None else execute_outputs)

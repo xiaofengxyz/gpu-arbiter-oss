@@ -44,6 +44,8 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(sys.modules, modules):
             spec.loader.exec_module(self.hook)
         self.hook.ARBITER_URL = str(self.client.make_url('/')).rstrip('/')
+        self.hook.TELA_URL = ''
+        self.enterContext(patch.object(arbiter, 'TELA_UPSTREAM', ''))
         self.ps.app.add_routes(self.ps.routes)
         upstream = await self.enterAsyncContext(TestServer(self.ps.app))
         self.enterContext(patch.object(arbiter, 'COMFY_UPSTREAM', str(upstream.make_url('/')).rstrip('/')))
@@ -125,3 +127,81 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(_wait_and_cancel(), timeout=1)
         await self.a.release_llm()
         self.assertFalse(self.a.comfy_active)
+
+    async def test_tela_and_native_cross_engine_handoff(self):
+        tela_freed = []
+        tela_app = web.Application()
+
+        async def handle_free(request):
+            tela_freed.append(True)
+            return web.json_response({"ok": True})
+
+        tela_app.router.add_post('/free', handle_free)
+        tela_server = await self.enterAsyncContext(TestServer(tela_app))
+        tela_url = str(tela_server.make_url('/')).rstrip('/')
+        self.hook.TELA_URL = tela_url
+
+        self.ps.prompt_queue.get_tasks_remaining.return_value = 2
+        tela_prompt = {"1": {"class_type": "TelaVideoRender", "inputs": {}}}
+        native_prompt = {"1": {"class_type": "UNETLoader", "inputs": {}}}
+
+        # 1. Tela 工作流执行前卸载 ComfyUI 热模型，不预先 /free tela
+        await self.hook.execute(self.executor, tela_prompt, 't1')
+        self.mm.unload_all_models.assert_called_once()
+        self.assertEqual(len(tela_freed), 0)
+
+        # 2. 原生 ComfyUI 工作流执行前调用 POST /free 停放 tela 显存
+        self.mm.unload_all_models.reset_mock()
+        await self.hook.execute(self.executor, native_prompt, 'n1')
+        self.mm.unload_all_models.assert_not_called()
+        self.assertEqual(len(tela_freed), 1)
+
+        # 3. 切换至 LLM 前，arbiter 也会尽最大努力通知 tela /free
+        with patch.object(arbiter, 'TELA_UPSTREAM', tela_url):
+            await asyncio.wait_for(self.a.acquire_llm(), 1)
+            await self.a.release_llm()
+        self.assertEqual(len(tela_freed), 2)
+
+    async def test_standalone_tela_vram_handoff_hook(self):
+        tela_freed = []
+        tela_app = web.Application()
+
+        async def handle_free(request):
+            tela_freed.append(True)
+            return web.json_response({"ok": True})
+
+        tela_app.router.add_post('/free', handle_free)
+        tela_server = await self.enterAsyncContext(TestServer(tela_app))
+        tela_url = str(tela_server.make_url('/')).rstrip('/')
+
+        standalone_exec = MagicMock()
+        standalone_exec.execute = AsyncMock(return_value='standalone_ok')
+        del standalone_exec.execute_async
+        standalone_mm = MagicMock()
+        modules = {
+            'execution': SimpleNamespace(PromptExecutor=standalone_exec),
+            'comfy': SimpleNamespace(model_management=standalone_mm),
+            'comfy.model_management': standalone_mm,
+        }
+        spec = importlib.util.spec_from_file_location(
+            'tela_vram_handoff_test', 'comfyui_hook/tela_vram_handoff/__init__.py'
+        )
+        mod = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, modules):
+            spec.loader.exec_module(mod)
+        mod.TELA_URL = tela_url
+
+        res1 = await mod._wrapped_execute(
+            standalone_exec, {"1": {"class_type": "TelaImageRender"}}, 'p1'
+        )
+        self.assertEqual(res1, 'standalone_ok')
+        standalone_mm.unload_all_models.assert_called_once()
+        self.assertEqual(len(tela_freed), 0)
+
+        standalone_mm.unload_all_models.reset_mock()
+        res2 = await mod._wrapped_execute(
+            standalone_exec, {"1": {"class_type": "CheckpointLoaderSimple"}}, 'p2'
+        )
+        self.assertEqual(res2, 'standalone_ok')
+        standalone_mm.unload_all_models.assert_not_called()
+        self.assertEqual(len(tela_freed), 1)

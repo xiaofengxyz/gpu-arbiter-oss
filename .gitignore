@@ -2,6 +2,7 @@
 *.env
 !.env.example
 api-keys.env
+account
 accounts
 frp/
 frpc-*.toml

@@ -21,6 +21,9 @@ def models(state):
 
 class Scheduling(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        patcher = patch.object(arbiter, 'TELA_UPSTREAM', '')
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.session = MagicMock()
         self.session.get.return_value = models('unloaded')
         self.a = arbiter.GPUArbiter(self.session)
