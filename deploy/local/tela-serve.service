@@ -1,0 +1,24 @@
+[Unit]
+Description=tela persistent HTTP inference server (loopback 127.0.0.1:8080)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/gpu-arbiter
+# 鍙€夎鐩栭厤缃枃浠讹細鍙湪 ~/.config/gpu-arbiter/tela.env 涓寜鍗曟満鍐呭瓨/鐩樼瑕嗙洊
+# 渚嬪锛?#   TELA_MODELS=/data/ComfyUI/models
+#   TELA_SPILL_DIR=/data/tela-spill
+#   TELA_VRAM_BUDGET=6500mb
+#   TELA_RAM_BUDGET=24gb
+EnvironmentFile=-%h/.config/gpu-arbiter/tela.env
+Environment=TELA_LISTEN=127.0.0.1:8080
+Environment=TELA_OFFLINE=1
+ExecStart=%h/gpu-arbiter/scripts/ubuntu/start_tela_serve.sh
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
